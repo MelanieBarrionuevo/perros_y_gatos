@@ -17,7 +17,7 @@ function mostrarMensaje(texto) {
 (async () => {
   mostrarMensaje("Cargando modelo...");
   try {
-    modelo = await tf.loadLayersModel("model.json");
+    modelo = await tf.loadLayersModel("./model.json");
     mostrarMensaje("");
     console.log("Modelo cargado");
   } catch (err) {
