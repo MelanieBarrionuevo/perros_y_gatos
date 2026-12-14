@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Perros y Gatos</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Perros y gatos</h1>
+        <p>Apunta la cámara a un animal</p>
+      </header>
+
+      <video id="video" playsinline autoplay muted></video>
+      <div class="visor">
+        <canvas id="canvas" width="400" height="400"></canvas>
+      </div>
+      <canvas id="otrocanvas" width="150" height="150"></canvas>
+
+      <div id="resultado" aria-live="polite"></div>
+      <p id="estado"></p>
+      <button id="cambiar-camara" type="button">Cambiar cámara</button>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@2.0.0/dist/tf.min.js"></script>
+    <script src="script.js"></script>
+  </body>
+</html>
