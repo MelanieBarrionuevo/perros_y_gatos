@@ -10,6 +10,18 @@ var facingMode = "user";
 
 var modelo = null;
 
+// Si la seguridad de la respuesta es menor a este valor, se avisa que es dudosa
+var UMBRAL_DUDOSO = 0.6;
+
+// true cuando se está mostrando una foto subida en lugar de la cámara
+var modoFoto = false;
+
+// Elementos nuevos: porcentaje, botón de subir foto y botón de volver a la cámara
+var divPorcentaje = null;
+var inputFoto = null;
+var btnSubir = null;
+var btnVolver = null;
+
 function mostrarMensaje(texto) {
   estado.textContent = texto;
 }
@@ -27,9 +39,56 @@ function mostrarMensaje(texto) {
 })();
 
 window.onload = function () {
-  document.getElementById("cambiar-camara").addEventListener("click", cambiarCamara);
+  var btnCambiar = document.getElementById("cambiar-camara");
+  btnCambiar.addEventListener("click", cambiarCamara);
+  crearControlesNuevos(btnCambiar);
   mostrarCamara();
 };
+
+// Crea desde JavaScript el porcentaje y los botones nuevos,
+// así no hace falta cambiar index.html ni style.css.
+function crearControlesNuevos(btnCambiar) {
+  var estilo = document.createElement("style");
+  estilo.textContent =
+    "#porcentaje{text-align:center;margin-top:12px;min-height:1.4em;font-size:.95rem;color:#6b665e;}" +
+    "#porcentaje.dudoso{color:#9a5b13;}" +
+    "#subir-foto,#volver-camara{margin-top:12px;}";
+  document.head.appendChild(estilo);
+
+  // Porcentaje de cada clase, debajo del resultado
+  divPorcentaje = document.createElement("div");
+  divPorcentaje.id = "porcentaje";
+  divResultado.insertAdjacentElement("afterend", divPorcentaje);
+
+  // Selector de archivo oculto (en el celular permite elegir galería o cámara)
+  inputFoto = document.createElement("input");
+  inputFoto.type = "file";
+  inputFoto.accept = "image/*";
+  inputFoto.style.display = "none";
+  inputFoto.addEventListener("change", leerFoto);
+  document.body.appendChild(inputFoto);
+
+  // Los botones nuevos copian el aspecto del botón "Cambiar cámara"
+  btnSubir = document.createElement("button");
+  btnSubir.type = "button";
+  btnSubir.id = "subir-foto";
+  btnSubir.className = btnCambiar.className;
+  btnSubir.textContent = "Subir foto";
+  btnSubir.addEventListener("click", function () {
+    inputFoto.click();
+  });
+
+  btnVolver = document.createElement("button");
+  btnVolver.type = "button";
+  btnVolver.id = "volver-camara";
+  btnVolver.className = btnCambiar.className;
+  btnVolver.textContent = "Volver a la cámara";
+  btnVolver.style.display = "none";
+  btnVolver.addEventListener("click", volverACamara);
+
+  btnCambiar.insertAdjacentElement("afterend", btnSubir);
+  btnSubir.insertAdjacentElement("afterend", btnVolver);
+}
 
 function mostrarCamara() {
   var opciones = {
@@ -77,44 +136,123 @@ function cambiarCamara() {
 }
 
 function procesarCamara() {
-  ctx.drawImage(video, 0, 0, tamano, tamano, 0, 0, tamano, tamano);
+  // Con una foto subida no se dibuja el video encima
+  if (!modoFoto) {
+    ctx.drawImage(video, 0, 0, tamano, tamano, 0, 0, tamano, tamano);
+  }
   setTimeout(procesarCamara, 20);
 }
 
-function predecir() {
-  if (modelo != null) {
-    resample_single(canvas, 100, 100, otrocanvas);
+// ---------- Subir foto ----------
 
-    // Hacer la predicción
-    var ctx2 = otrocanvas.getContext("2d");
-    var imgData = ctx2.getImageData(0, 0, 100, 100);
+function leerFoto() {
+  var archivo = inputFoto.files && inputFoto.files[0];
+  if (!archivo) {
+    return;
+  }
 
-    var arr = [];
-    var arr100 = [];
+  if (modelo == null) {
+    mostrarMensaje("El modelo todavía no está cargado");
+    inputFoto.value = "";
+    return;
+  }
 
-    for (var p = 0; p < imgData.data.length; p += 4) {
-      var rojo = imgData.data[p] / 255;
-      var verde = imgData.data[p + 1] / 255;
-      var azul = imgData.data[p + 2] / 255;
+  var url = URL.createObjectURL(archivo);
+  var img = new Image();
 
-      var gris = (rojo + verde + azul) / 3;
+  img.onload = function () {
+    // Se recorta un cuadrado del centro, igual que lo que ve el modelo
+    var lado = Math.min(img.naturalWidth, img.naturalHeight);
+    var sx = (img.naturalWidth - lado) / 2;
+    var sy = (img.naturalHeight - lado) / 2;
 
-      arr100.push([gris]);
-      if (arr100.length == 100) {
-        arr.push(arr100);
-        arr100 = [];
-      }
+    modoFoto = true;
+    ctx.drawImage(img, sx, sy, lado, lado, 0, 0, tamano, tamano);
+    URL.revokeObjectURL(url);
+
+    btnVolver.style.display = "";
+    mostrarMensaje("");
+    mostrarResultado(clasificar());
+
+    // Permite elegir la misma foto otra vez
+    inputFoto.value = "";
+  };
+
+  img.onerror = function () {
+    URL.revokeObjectURL(url);
+    mostrarMensaje("No se pudo leer esa imagen");
+    inputFoto.value = "";
+  };
+
+  img.src = url;
+}
+
+function volverACamara() {
+  modoFoto = false;
+  btnVolver.style.display = "none";
+  mostrarMensaje("");
+}
+
+// ---------- Predicción ----------
+
+// Devuelve la probabilidad de "Perro" (0 a 1) a partir de lo que hay en el lienzo
+function clasificar() {
+  resample_single(canvas, 100, 100, otrocanvas);
+
+  var ctx2 = otrocanvas.getContext("2d");
+  var imgData = ctx2.getImageData(0, 0, 100, 100);
+
+  var arr = [];
+  var arr100 = [];
+
+  for (var p = 0; p < imgData.data.length; p += 4) {
+    var rojo = imgData.data[p] / 255;
+    var verde = imgData.data[p + 1] / 255;
+    var azul = imgData.data[p + 2] / 255;
+
+    var gris = (rojo + verde + azul) / 3;
+
+    arr100.push([gris]);
+    if (arr100.length == 100) {
+      arr.push(arr100);
+      arr100 = [];
     }
+  }
 
-    arr = [arr];
+  arr = [arr];
 
-    // tf.tidy libera la memoria de los tensores (importante en el celular)
-    var resultado = tf.tidy(function () {
-      return modelo.predict(tf.tensor4d(arr)).dataSync()[0];
-    });
+  // tf.tidy libera la memoria de los tensores (importante en el celular)
+  return tf.tidy(function () {
+    return modelo.predict(tf.tensor4d(arr)).dataSync()[0];
+  });
+}
 
-    // muestra solo el animal detectado
-    divResultado.textContent = resultado <= 0.5 ? "Gato" : "Perro";
+// Muestra el animal detectado y el porcentaje de cada clase.
+// La salida del modelo es la probabilidad de "Perro"; la de "Gato" es 1 menos eso.
+function mostrarResultado(probPerro) {
+  var probGato = 1 - probPerro;
+  var esPerro = probPerro > 0.5;
+  var seguridad = esPerro ? probPerro : probGato;
+
+  divResultado.textContent = esPerro ? "Perro" : "Gato";
+
+  var texto =
+    "Perro " + Math.round(probPerro * 100) + " % · Gato " + Math.round(probGato * 100) + " %";
+  var dudoso = seguridad < UMBRAL_DUDOSO;
+  if (dudoso) {
+    texto += " (resultado dudoso)";
+  }
+
+  if (divPorcentaje) {
+    divPorcentaje.textContent = texto;
+    divPorcentaje.className = dudoso ? "dudoso" : "";
+  }
+}
+
+function predecir() {
+  // En modo foto no se predice con la cámara: el resultado ya está en pantalla
+  if (modelo != null && !modoFoto) {
+    mostrarResultado(clasificar());
   }
 
   setTimeout(predecir, 150);
